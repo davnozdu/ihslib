@@ -201,7 +201,7 @@ static uint64_t StreamingRequestTimer(int runCount, void *context) {
     message.stream_interface = (EStreamInterface) request.streamingInterface;
 
     message.has_stream_desktop = true;
-    message.stream_desktop = true;
+    message.stream_desktop = request.streamingInterface == IHS_StreamInterfaceDesktop;
 
     message.has_form_factor = true;
     message.form_factor = k_EStreamDeviceFormFactorTV;
