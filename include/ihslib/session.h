@@ -43,6 +43,7 @@ typedef struct IHS_SessionInfo {
 typedef struct IHS_SessionConfig {
     bool enableAudio;
     bool enableHevc;
+    unsigned maxWidth, maxHeight; /* zero keeps host default */
 } IHS_SessionConfig;
 
 typedef struct IHS_StreamSessionCallbacks {

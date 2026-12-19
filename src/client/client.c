@@ -164,6 +164,16 @@ bool IHS_ClientBroadcast(IHS_Client *client, ERemoteClientBroadcastMsg type,
 }
 
 static void ClientRecvCallback(IHS_Base *base, const IHS_SocketAddress *address, IHS_Buffer *data) {
+    /* The phone prefixes LAN discovery replies with their actual IPv4
+     * source. Keep the synthetic destination out of session negotiation. */
+    IHS_SocketAddress lan;
+    if (address->ip.family == IHS_IPAddressFamilyIPv4 && address->port == 27036 &&
+        !memcmp(address->ip.v4.data, "\xc0\x00\x02\x24", 4) && data->size >= 20) {
+        lan = *address;
+        memcpy(lan.ip.v4.data, IHS_BufferPointer(data), 4);
+        IHS_BufferOffsetBy(data, 4);
+        address = &lan;
+    }
     // Any host on the LAN can send a UDP datagram here. Validate every byte before
     // dereferencing — the audit found four crash vectors at this entry point.
     // Minimum well-formed packet: PACKET_MAGIC + 4-byte header_size + 4-byte payload_size.

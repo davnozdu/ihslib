@@ -126,8 +126,8 @@ static void OnNegotiationInit(IHS_SessionChannel *channel, const CNegotiationIni
     CStreamVideoMode availableVideoMode = CSTREAM_VIDEO_MODE__INIT;
     availableVideoMode.width = 1920;
     availableVideoMode.height = 1080;
-    PROTOBUF_C_SET_VALUE(availableVideoMode, refresh_rate_numerator, 5994);
-    PROTOBUF_C_SET_VALUE(availableVideoMode, refresh_rate_denominator, 100);
+    PROTOBUF_C_SET_VALUE(availableVideoMode, refresh_rate_numerator, 60);
+    PROTOBUF_C_SET_VALUE(availableVideoMode, refresh_rate_denominator, 1);
 
     CStreamVideoMode *availableVideoModes[] = {&availableVideoMode};
     config.n_available_video_modes = 1;
@@ -137,10 +137,10 @@ static void OnNegotiationInit(IHS_SessionChannel *channel, const CNegotiationIni
 
     CStreamingClientConfig clientConfig = CSTREAMING_CLIENT_CONFIG__INIT;
 
-    PROTOBUF_C_SET_VALUE(clientConfig, maximum_resolution_x, 0);
-    PROTOBUF_C_SET_VALUE(clientConfig, maximum_resolution_y, 0);
+    PROTOBUF_C_SET_VALUE(clientConfig, maximum_resolution_x, ihsConf.maxWidth);
+    PROTOBUF_C_SET_VALUE(clientConfig, maximum_resolution_y, ihsConf.maxHeight);
     PROTOBUF_C_SET_VALUE(clientConfig, enable_hardware_decoding, true);
-    PROTOBUF_C_SET_VALUE(clientConfig, enable_performance_overlay, true);
+    PROTOBUF_C_SET_VALUE(clientConfig, enable_performance_overlay, false);
     if (ihsConf.enableAudio) {
         PROTOBUF_C_SET_VALUE(clientConfig, audio_channels, 2);
         PROTOBUF_C_SET_VALUE(clientConfig, enable_audio_streaming, true);
@@ -154,8 +154,8 @@ static void OnNegotiationInit(IHS_SessionChannel *channel, const CNegotiationIni
         PROTOBUF_C_SET_VALUE(clientConfig, enable_microphone_streaming, true);
     }
     PROTOBUF_C_SET_VALUE(clientConfig, enable_video_streaming, true);
-    PROTOBUF_C_SET_VALUE(clientConfig, maximum_framerate_numerator, 5994);
-    PROTOBUF_C_SET_VALUE(clientConfig, maximum_framerate_denominator, 100);
+    PROTOBUF_C_SET_VALUE(clientConfig, maximum_framerate_numerator, 60);
+    PROTOBUF_C_SET_VALUE(clientConfig, maximum_framerate_denominator, 1);
     PROTOBUF_C_SET_VALUE(clientConfig, quality, k_EStreamQualityBalanced);
     PROTOBUF_C_SET_VALUE(clientConfig, maximum_bitrate_kbps, 30000);
     if (ihsConf.enableHevc) {
