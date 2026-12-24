@@ -146,6 +146,20 @@ int main(void) {
     assert(folded == 2);                  /* frames 5 and 6 */
     assert(latest == 6);
 
+    /* The clocks of the two machines are unrelated: only the delay above the fastest
+     * frame is known. Receiver 1000 s behind the sender, queueing of 0, 8 and 4 ms. */
+    IHS_FrameStatsAccumulatorReset(&agg->accumulator);
+    static const uint32_t queued[] = {0, 8, 4};
+    for (uint16_t i = 0; i < 3; i++) {
+        uint32_t sent = MS_TICKS(100 + 16 * i) + 1000u * 65536u;
+        IHS_FrameStatsRecordReceived(agg, 7 + i, sent, sent, MS_TICKS(100 + 16 * i + queued[i]), 1024, 0);
+        IHS_FrameStatsRecordStage(agg, 7 + i, (IHS_VideoFrameStage) 18, MS_TICKS(120 + 16 * i));
+        IHS_FrameStatsRecordComplete(agg, 7 + i, IHS_VideoFrameResultDisplayed);
+    }
+    folded = IHS_FrameStatsAggregatorDrain(agg, &latest);
+    assert(folded == 3);
+    expect_slot(agg, SLOT_NETWORK, 3, 4.0f);
+
     IHS_FrameStatsAggregatorDestroy(agg);
     return 0;
 }

@@ -48,7 +48,12 @@ typedef struct IHS_SessionChannelData {
     bool interrupted;
     IHS_Mutex *lock;
 
-    uint32_t lastPacketTimestamp;
+    uint32_t lastPacketTimestamp; /* newest send time (host clock) seen */
+    bool gapOpen;                 /* a packet is missing and has been asked for */
+    uint16_t gapStart, gapId, gapEnd; /* first lost, first still missing, first behind the hole */
+    uint8_t gapRequests;
+    uint32_t gapSince, gapRequested; /* our clock */
+    uint32_t frameSendTimestamp; /* send time of the first packet of the frame being delivered */
 } IHS_SessionChannelData;
 
 typedef struct IHS_SessionChannelDataClass {

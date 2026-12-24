@@ -31,7 +31,16 @@
 
 #include "ihs_buffer_ext.h"
 
-#define DISCARD_DIFF IHS_SESSION_PACKET_TIMESTAMP_FROM_MILLIS(200)
+#define DISCARD_DIFF IHS_SESSION_PACKET_TIMESTAMP_FROM_MILLIS(60)
+/* Longer than the usual round trip, so that a packet on its way is not asked for twice. */
+#define GAP_REQUEST_INTERVAL IHS_SESSION_PACKET_TIMESTAMP_FROM_MILLIS(12)
+/* Video gives a hole up when this request goes out, about 40 ms after the first. Age is no measure:
+ * after a Wi-Fi stall 100 ms of frames arrive at once, and the answer needs only 7 ms more. */
+#define GAP_REQUESTS_MAX 4
+
+static bool NextVideoFrame(IHS_SessionChannelData *channel, IHS_SessionFrame *frame, uint32_t *discarded);
+
+static void RequestMissing(IHS_SessionChannelData *channel);
 
 static void DataThreadWorker(IHS_SessionChannelData *channel);
 
@@ -55,6 +64,8 @@ void IHS_SessionChannelDataInit(IHS_SessionChannel *channel, uint16_t windowCapa
     dataCh->windowCond = IHS_CondCreate();
     dataCh->window = IHS_SessionPacketsWindowCreate(windowCapacity);
     dataCh->interrupted = false;
+    dataCh->lastPacketTimestamp = 0;
+    dataCh->gapOpen = false;
     char threadName[16];
     snprintf(threadName, 16, "IHS%s", DataChannelName(channel->type));
     dataCh->worker = IHS_ThreadCreate((IHS_ThreadFunction *) DataThreadWorker, threadName, dataCh);
@@ -77,17 +88,66 @@ void IHS_SessionChannelDataReceived(IHS_SessionChannel *channel, IHS_SessionPack
     IHS_SessionChannelData *dataCh = (IHS_SessionChannelData *) channel;
     assert(dataCh->window != NULL);
     IHS_SessionPacketType type = packet->header.type;
-    assert(type == IHS_SessionPacketTypeUnreliable || type == IHS_SessionPacketTypeUnreliableFrag);
+    /* The host may report on our own packets here, that is no data */
+    if (type != IHS_SessionPacketTypeUnreliable && type != IHS_SessionPacketTypeUnreliableFrag) return;
+    const uint32_t sendTimestamp = packet->header.sendTimestamp;
     IHS_MutexLock(dataCh->windowLock);
-    if (!IHS_SessionPacketsWindowAdd(dataCh->window, packet)) {
-        IHS_SessionLog(channel->session, IHS_LogLevelWarn, "Data", "%s channel items overflow! Available: %u",
-                       DataChannelName(channel->type), IHS_SessionPacketsWindowAvailable(dataCh->window));
-        IHS_SessionPacketsWindowDiscard(dataCh->window, 0);
+    if (dataCh->lastPacketTimestamp == 0 || (int32_t) (sendTimestamp - dataCh->lastPacketTimestamp) > 0) {
+        dataCh->lastPacketTimestamp = sendTimestamp;
+    }
+    if (!IHS_SessionPacketsWindowAddOrReset(dataCh->window, packet)) {
+        IHS_SessionLog(channel->session, IHS_LogLevelWarn, "Data", "%s channel gap past the window, resynced at packet %u",
+                       DataChannelName(channel->type), packet->header.packetId);
         IHS_SessionChannelDataLost(channel);
     }
+    RequestMissing(dataCh);
     IHS_CondSignal(dataCh->windowCond);
     IHS_MutexUnlock(dataCh->windowLock);
-    dataCh->lastPacketTimestamp = packet->header.sendTimestamp;
+}
+
+/*
+ * Ask the host to send lost packets again (UnreliableNack), instead of losing the frame and
+ * waiting for a key frame. Called with windowLock held, for every packet that arrives.
+ */
+static void RequestMissing(IHS_SessionChannelData *channel) {
+    IHS_SessionPacketsGap gap;
+    const bool missing = IHS_SessionPacketsWindowFindGap(channel->window, &gap);
+    const uint16_t gapId = missing ? (uint16_t) (gap.lastContiguousId + 1) : 0;
+    const uint32_t now = IHS_SessionPacketTimestamp();
+    if (channel->gapOpen && missing && gapId != channel->gapId && (int16_t) (gapId - channel->gapEnd) < 0) {
+        /* The answer is coming in, packet by packet: wait for the rest of it */
+        channel->gapId = gapId;
+        channel->gapRequested = now;
+        channel->gapRequests = 1;
+        return;
+    }
+    if (channel->gapOpen && (!missing || gapId != channel->gapId)) {
+        IHS_SessionLog(channel->base.session, IHS_LogLevelInfo, "Data", "%s: %u lost packets came again in %u ms",
+                       DataChannelName(channel->base.type), (uint16_t) (channel->gapEnd - channel->gapStart),
+                       (unsigned) ((uint64_t) (now - channel->gapSince) * 1000 / 65536));
+        channel->gapOpen = false;
+    }
+    if (!missing) return;
+    if (!channel->gapOpen) {
+        channel->gapOpen = true;
+        channel->gapStart = channel->gapId = gapId;
+        channel->gapEnd = gap.nextReceivedId;
+        channel->gapSince = now;
+        channel->gapRequests = 0;
+    } else if (now - channel->gapRequested < GAP_REQUEST_INTERVAL) {
+        return;
+    }
+    channel->gapRequested = now;
+    if (channel->gapRequests < UINT8_MAX) channel->gapRequests++;
+
+    IHS_SessionPacket packet;
+    IHS_SessionChannelInitializePacket(&channel->base, &packet, IHS_SessionPacketTypeUnreliableNack, true,
+                                       gap.nextReceivedId);
+    IHS_BufferAppendUInt32LE(&packet.body, channel->lastPacketTimestamp);
+    IHS_BufferAppendUInt16LE(&packet.body, gap.lastContiguousId);
+    IHS_BufferAppendMem(&packet.body, gap.received, gap.receivedSize);
+    IHS_SessionChannelQueuePacket(&channel->base, &packet, false);
+    IHS_SessionPacketClear(&packet, true);
 }
 
 void IHS_SessionChannelDataLost(IHS_SessionChannel *channel) {
@@ -127,18 +187,25 @@ static void DataThreadWorker(IHS_SessionChannelData *channel) {
     IHS_SessionLog(channel->base.session, IHS_LogLevelInfo, "Data", "%s channel started", channelName);
     while (!channel->interrupted) {
         IHS_MutexLock(channel->windowLock);
-        uint16_t discarded = IHS_SessionPacketsWindowDiscard(channel->window, DISCARD_DIFF);
-        if (discarded > 0) {
-            IHS_SessionLog(channel->base.session, IHS_LogLevelDebug, channelName, "Discarded %u packets", discarded);
-        }
+        /* After a Wi-Fi stall the late video frames arrive together, complete. Dropping them
+         * for their age costs a key frame and a visible freeze, decoding them takes a few ms.
+         * The same for audio: dropping it left a hole, and xreal_audiod bounds the delay. A
+         * packet that never comes is still given up by age, in PacketsWindowNext. */
+        bool video = channel->base.type == IHS_SessionChannelTypeDataVideo;
+        uint32_t discarded = 0;
         bool hasFrame;
-        while (!(hasFrame = IHS_SessionPacketsWindowPoll(channel->window, &frame))) {
+        while (!(hasFrame = video ? NextVideoFrame(channel, &frame, &discarded) :
+                            IHS_SessionPacketsWindowNext(channel->window, &frame, DISCARD_DIFF, &discarded))) {
             IHS_CondWait(channel->windowCond, channel->windowLock);
             if (channel->interrupted) {
                 break;
             }
         }
         IHS_MutexUnlock(channel->windowLock);
+        if (discarded > 0) {
+            IHS_SessionLog(channel->base.session, video ? IHS_LogLevelWarn : IHS_LogLevelDebug, "Data",
+                           "%s: gave up on %u packets, a fragment never came", channelName, discarded);
+        }
         if (hasFrame) {
             ReceivedFrame(channel, &frame);
             IHS_SessionPacketsWindowReleaseFrame(&frame);
@@ -147,6 +214,22 @@ static void DataThreadWorker(IHS_SessionChannelData *channel) {
     IHS_SessionLog(channel->base.session, IHS_LogLevelInfo, "Data", "Stopping %s channel", channelName);
     IHS_BufferClear(&frame.body, true);
     cls->stop((IHS_SessionChannel *) channel);
+}
+
+static bool NextVideoFrame(IHS_SessionChannelData *channel, IHS_SessionFrame *frame, uint32_t *discarded) {
+    const uint16_t headless = IHS_SessionPacketsWindowSkipHeadless(channel->window);
+    if (headless > 0) {
+        /* At the start this was the key frame: without a new one the decoder has nothing to begin with */
+        *discarded += headless;
+        IHS_SessionChannelDataLost(&channel->base);
+    }
+    if (IHS_SessionPacketsWindowPoll(channel->window, frame)) return true;
+    if (!channel->gapOpen || channel->gapRequests < GAP_REQUESTS_MAX) return false;
+    const uint16_t dropped = IHS_SessionPacketsWindowSkipGap(channel->window);
+    if (dropped == 0) return false;
+    *discarded += dropped;
+    channel->gapOpen = false; /* the next hole gets requests of its own */
+    return IHS_SessionPacketsWindowPoll(channel->window, frame);
 }
 
 static void DataThreadInterrupt(IHS_SessionChannelData *channel) {
@@ -176,6 +259,7 @@ static void ReceivedFrame(IHS_SessionChannelData *channel, IHS_SessionFrame *fra
         size_t offset = IHS_SessionChannelDataFrameHeaderParse(&header, &frame->body);
         IHS_BufferOffsetBy(&frame->body, (int) offset);
     }
+    channel->frameSendTimestamp = frame->header.sendTimestamp;
     const IHS_SessionChannelDataClass *cls = (const IHS_SessionChannelDataClass *) channel->base.cls;
     cls->dataFrame((IHS_SessionChannel *) channel, hasHeader ? &header : NULL, &frame->body);
 }

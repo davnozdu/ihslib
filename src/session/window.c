@@ -80,7 +80,7 @@ bool IHS_SessionPacketsWindowAdd(IHS_SessionPacketsWindow *window, IHS_SessionPa
     /* Calculate distance of 2 items */
     int tailOffset = window->tail.pos < 0 ? 1 : (int16_t) (packet->header.packetId - window->tail.id);
     /* We already processed this packet, so ignore it */
-    if (tailOffset < 0 && -tailOffset > IHS_SessionPacketsWindowSize(window)) {
+    if (tailOffset <= 0 && -tailOffset >= IHS_SessionPacketsWindowSize(window)) {
         return true;
     }
     /* Not sure why but the offset is significantly larger than window capacity. Ignore it reset */
@@ -105,6 +105,33 @@ bool IHS_SessionPacketsWindowAdd(IHS_SessionPacketsWindow *window, IHS_SessionPa
         window->tail.id = packet->header.packetId;
     }
     return true;
+}
+
+void IHS_SessionPacketsWindowReset(IHS_SessionPacketsWindow *window) {
+    for (int i = 0, j = window->capacity; i < j; i++) {
+        if (FrameItemIsUsed(&window->data[i])) {
+            FrameItemRecycle(&window->data[i]);
+        }
+    }
+    window->head.pos = 0;
+    window->tail.pos = -1;
+    window->tail.id = 0;
+}
+
+/*
+ * For unreliable data: a packet too far ahead for the window (a long burst of
+ * loss, or a stall of the receiver) used to be refused or silently ignored for
+ * ever, because the tail never moved again. Start over from this packet instead
+ * and tell the caller, which then asks the host for a key frame.
+ */
+bool IHS_SessionPacketsWindowAddOrReset(IHS_SessionPacketsWindow *window, IHS_SessionPacket *packet) {
+    int tailOffset = window->tail.pos < 0 ? 1 : (int16_t) (packet->header.packetId - window->tail.id);
+    if (tailOffset > 0 && tailOffset > (int) IHS_SessionPacketsWindowAvailable(window)) {
+        IHS_SessionPacketsWindowReset(window);
+        IHS_SessionPacketsWindowAdd(window, packet);
+        return false;
+    }
+    return IHS_SessionPacketsWindowAdd(window, packet);
 }
 
 bool IHS_SessionPacketsWindowPoll(IHS_SessionPacketsWindow *window, IHS_SessionFrame *frame) {
@@ -152,6 +179,75 @@ bool IHS_SessionPacketsWindowPoll(IHS_SessionPacketsWindow *window, IHS_SessionF
         window->head.pos = window->head.pos % window->capacity;
     }
     return true;
+}
+
+bool IHS_SessionPacketsWindowNext(IHS_SessionPacketsWindow *window, IHS_SessionFrame *frame, uint32_t diff,
+                                  uint32_t *discarded) {
+    if (IHS_SessionPacketsWindowPoll(window, frame)) return true;
+    uint16_t dropped = IHS_SessionPacketsWindowDiscard(window, diff);
+    *discarded += dropped;
+    return dropped > 0 && IHS_SessionPacketsWindowPoll(window, frame);
+}
+
+bool IHS_SessionPacketsWindowFindGap(const IHS_SessionPacketsWindow *window, IHS_SessionPacketsGap *gap) {
+    const int size = IHS_SessionPacketsWindowSize(window);
+    int hole = 0;
+    while (hole < size && FrameItemIsUsed(&window->data[(window->head.pos + hole) % window->capacity])) hole++;
+    if (hole == size) return false;
+    int next = hole; /* always found: the tail is a received packet */
+    while (next < size && !FrameItemIsUsed(&window->data[(window->head.pos + next) % window->capacity])) next++;
+    if (next == size) return false;
+    const uint16_t headId = (uint16_t) (window->tail.id - size + 1);
+    memset(gap, 0, sizeof(*gap));
+    gap->lastContiguousId = (uint16_t) (headId + hole - 1);
+    gap->nextReceivedId = (uint16_t) (headId + next);
+    int bits = size - next;
+    if (bits > (int) sizeof(gap->received) * 8) bits = (int) sizeof(gap->received) * 8;
+    for (int i = 0; i < bits; i++) {
+        if (FrameItemIsUsed(&window->data[(window->head.pos + next + i) % window->capacity])) {
+            gap->received[i / 8] |= (uint8_t) (1 << (i % 8));
+        }
+    }
+    gap->receivedSize = (uint8_t) ((bits + 7) / 8);
+    return true;
+}
+
+uint16_t IHS_SessionPacketsWindowSkipGap(IHS_SessionPacketsWindow *window) {
+    const int size = IHS_SessionPacketsWindowSize(window);
+    int next = 0;
+    while (next < size && FrameItemIsUsed(&window->data[(window->head.pos + next) % window->capacity])) next++;
+    for (; next < size; next++) {
+        const IHS_SessionWindowItem *item = &window->data[(window->head.pos + next) % window->capacity];
+        if (FrameItemIsUsed(item) && FrameItemIsHead(item)) break;
+    }
+    if (next >= size) return 0;
+    for (int i = 0; i < next; i++) {
+        IHS_SessionWindowItem *item = &window->data[(window->head.pos + i) % window->capacity];
+        if (FrameItemIsUsed(item)) FrameItemRecycle(item);
+    }
+    window->head.pos += next;
+    if (window->head.pos > window->capacity) window->head.pos %= window->capacity;
+    return (uint16_t) next;
+}
+
+uint16_t IHS_SessionPacketsWindowSkipHeadless(IHS_SessionPacketsWindow *window) {
+    const int size = IHS_SessionPacketsWindowSize(window);
+    if (size == 0) return 0;
+    const IHS_SessionWindowItem *head = &window->data[window->head.pos % window->capacity];
+    if (!FrameItemIsUsed(head) || FrameItemIsHead(head)) return 0;
+    int next = 1;
+    for (; next < size; next++) {
+        const IHS_SessionWindowItem *item = &window->data[(window->head.pos + next) % window->capacity];
+        if (FrameItemIsUsed(item) && FrameItemIsHead(item)) break;
+    }
+    if (next == size) return 0;
+    for (int i = 0; i < next; i++) {
+        IHS_SessionWindowItem *item = &window->data[(window->head.pos + i) % window->capacity];
+        if (FrameItemIsUsed(item)) FrameItemRecycle(item);
+    }
+    window->head.pos += next;
+    if (window->head.pos > window->capacity) window->head.pos %= window->capacity;
+    return (uint16_t) next;
 }
 
 uint16_t IHS_SessionPacketsWindowDiscard(IHS_SessionPacketsWindow *window, uint32_t diff) {

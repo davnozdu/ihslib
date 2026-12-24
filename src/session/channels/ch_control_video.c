@@ -38,12 +38,21 @@ void IHS_SessionChannelControlOnVideo(IHS_SessionChannel *channel, EStreamContro
     switch (type) {
         case k_EStreamControlStartVideoData: {
             IHS_SessionChannel *video = IHS_SessionChannelForType(session, IHS_SessionChannelTypeDataVideo);
-            if (video) break;
             CStartVideoDataMsg *message = cstart_video_data_msg__unpack(NULL, payload->size,
                                                                         IHS_BufferPointer(payload));
             if (message == NULL) {
                 IHS_SessionLog(session, IHS_LogLevelWarn, "Video", "Malformed CStartVideoDataMsg");
                 break;
+            }
+            if (video && video->id == (IHS_SessionChannelId) message->channel) {
+                cstart_video_data_msg__free_unpacked(message, NULL);
+                break;
+            }
+            if (video) {
+                /* The host moved on to a new channel: staying on the old one freezes the picture. */
+                IHS_SessionLog(session, IHS_LogLevelWarn, "Video", "Video moves from channel %u to %u",
+                               video->id, message->channel);
+                IHS_SessionChannelRemove(session, video->id);
             }
             video = IHS_SessionChannelDataVideoCreate(session, message);
             IHS_SessionChannelAdd(session, video);

@@ -5372,7 +5372,7 @@ const ProtobufCMessageDescriptor cstream_video_mode__descriptor =
   (ProtobufCMessageInit) cstream_video_mode__init,
   NULL,NULL,NULL    /* reserved[123] */
 };
-static const ProtobufCFieldDescriptor cstreaming_client_caps__field_descriptors[13] =
+static const ProtobufCFieldDescriptor cstreaming_client_caps__field_descriptors[15] =
 {
   {
     "system_info",
@@ -5530,6 +5530,30 @@ static const ProtobufCFieldDescriptor cstreaming_client_caps__field_descriptors[
     0,             /* flags */
     0,NULL,NULL    /* reserved1,reserved2, etc */
   },
+  {
+    "supported_audio_codecs",
+    14,
+    PROTOBUF_C_LABEL_REPEATED,
+    PROTOBUF_C_TYPE_ENUM,
+    offsetof(CStreamingClientCaps, n_supported_audio_codecs),
+    offsetof(CStreamingClientCaps, supported_audio_codecs),
+    &estream_audio_codec__descriptor,
+    NULL,
+    0,             /* flags */
+    0,NULL,NULL    /* reserved1,reserved2, etc */
+  },
+  {
+    "supported_video_codecs",
+    15,
+    PROTOBUF_C_LABEL_REPEATED,
+    PROTOBUF_C_TYPE_ENUM,
+    offsetof(CStreamingClientCaps, n_supported_video_codecs),
+    offsetof(CStreamingClientCaps, supported_video_codecs),
+    &estream_video_codec__descriptor,
+    NULL,
+    0,             /* flags */
+    0,NULL,NULL    /* reserved1,reserved2, etc */
+  },
 };
 static const unsigned cstreaming_client_caps__field_indices_by_name[] = {
   8,   /* field[8] = disable_amd_hardware_encoding */
@@ -5541,7 +5565,9 @@ static const unsigned cstreaming_client_caps__field_indices_by_name[] = {
   11,   /* field[11] = has_on_screen_keyboard */
   3,   /* field[3] = maximum_burst_bitrate_kbps */
   2,   /* field[2] = maximum_decode_bitrate_kbps */
+  13,   /* field[13] = supported_audio_codecs */
   12,   /* field[12] = supported_colorspaces */
+  14,   /* field[14] = supported_video_codecs */
   4,   /* field[4] = supports_video_hevc */
   1,   /* field[1] = system_can_suspend */
   0,   /* field[0] = system_info */
@@ -5549,7 +5575,7 @@ static const unsigned cstreaming_client_caps__field_indices_by_name[] = {
 static const ProtobufCIntRange cstreaming_client_caps__number_ranges[1 + 1] =
 {
   { 1, 0 },
-  { 0, 13 }
+  { 0, 15 }
 };
 const ProtobufCMessageDescriptor cstreaming_client_caps__descriptor =
 {
@@ -5559,7 +5585,7 @@ const ProtobufCMessageDescriptor cstreaming_client_caps__descriptor =
   "CStreamingClientCaps",
   "",
   sizeof(CStreamingClientCaps),
-  13,
+  15,
   cstreaming_client_caps__field_descriptors,
   cstreaming_client_caps__field_indices_by_name,
   1,  cstreaming_client_caps__number_ranges,

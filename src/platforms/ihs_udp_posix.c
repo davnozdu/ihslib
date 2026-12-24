@@ -56,6 +56,11 @@ IHS_UDPSocket *IHS_UDPSocketOpen(bool broadcast) {
         uint32_t opt = 1;
         setsockopt(s->fd, SOL_SOCKET, SO_BROADCAST, (char *) &opt, sizeof(opt));
     }
+    /* A 1080p key frame arrives as a burst of several hundred kilobytes; the
+     * default receive buffer (~200 KB) overflows and the frame is lost. The
+     * kernel caps this at net.core.rmem_max. */
+    int rcvbuf = 4 * 1024 * 1024;
+    setsockopt(s->fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
     return s;
 }
 

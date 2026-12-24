@@ -33,6 +33,14 @@
 
 typedef struct IHS_SessionPacketsWindow IHS_SessionPacketsWindow;
 
+/** First hole of the window and what has arrived behind it, as UnreliableNack reports it. */
+typedef struct IHS_SessionPacketsGap {
+    uint16_t lastContiguousId; /* everything up to here has arrived */
+    uint16_t nextReceivedId;   /* first packet behind the hole, bit 0 of received */
+    uint8_t received[40];
+    uint8_t receivedSize;
+} IHS_SessionPacketsGap;
+
 /**
  * Create packets window window
  * @param capacity Maximum packets capacity
@@ -43,7 +51,34 @@ void IHS_SessionPacketsWindowDestroy(IHS_SessionPacketsWindow *window);
 
 bool IHS_SessionPacketsWindowAdd(IHS_SessionPacketsWindow *window, IHS_SessionPacket *packet);
 
+void IHS_SessionPacketsWindowReset(IHS_SessionPacketsWindow *window);
+
+bool IHS_SessionPacketsWindowAddOrReset(IHS_SessionPacketsWindow *window, IHS_SessionPacket *packet);
+
 bool IHS_SessionPacketsWindowPoll(IHS_SessionPacketsWindow *window, IHS_SessionFrame *frame);
+
+/**
+ * Next complete frame, however late it is. Only when the head is incomplete, packets older
+ * than `diff` are given up; their number is added to `discarded`.
+ */
+bool IHS_SessionPacketsWindowNext(IHS_SessionPacketsWindow *window, IHS_SessionFrame *frame, uint32_t diff,
+                                  uint32_t *discarded);
+
+/** @return false if nothing is missing */
+bool IHS_SessionPacketsWindowFindGap(const IHS_SessionPacketsWindow *window, IHS_SessionPacketsGap *gap);
+
+/**
+ * Give up the first hole: go on from the first frame that starts behind it.
+ * @return packets dropped, missing ones included; 0 if no frame has started there yet
+ */
+uint16_t IHS_SessionPacketsWindowSkipGap(IHS_SessionPacketsWindow *window);
+
+/**
+ * The window can begin in the middle of a frame: the start was lost before anything arrived, or
+ * a resync landed there. That is no hole, nothing asks for it, and the frame can never complete.
+ * Drop up to the next frame start. Returns the number of packets skipped.
+ */
+uint16_t IHS_SessionPacketsWindowSkipHeadless(IHS_SessionPacketsWindow *window);
 
 /**
  * Discard all frames with timestamp difference between tail larger than `diff`

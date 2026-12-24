@@ -44,6 +44,8 @@ typedef struct IHS_SessionConfig {
     bool enableAudio;
     bool enableHevc;
     unsigned maxWidth, maxHeight; /* zero keeps host default */
+    unsigned maxBitrateKbps; /* zero means 30000 */
+    unsigned maxBurstKbps;   /* how fast one frame may be sent; zero means 90000 */
 } IHS_SessionConfig;
 
 typedef struct IHS_StreamSessionCallbacks {

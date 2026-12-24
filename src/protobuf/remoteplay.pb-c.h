@@ -615,10 +615,14 @@ struct  CStreamingClientCaps
   protobuf_c_boolean has_on_screen_keyboard;
   size_t n_supported_colorspaces;
   EStreamColorspace *supported_colorspaces;
+  size_t n_supported_audio_codecs;
+  EStreamAudioCodec *supported_audio_codecs;
+  size_t n_supported_video_codecs;
+  EStreamVideoCodec *supported_video_codecs;
 };
 #define CSTREAMING_CLIENT_CAPS__INIT \
  { PROTOBUF_C_MESSAGE_INIT (&cstreaming_client_caps__descriptor) \
-    , NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,NULL }
+    , NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,NULL, 0,NULL, 0,NULL }
 
 
 struct  CStreamingClientConfig

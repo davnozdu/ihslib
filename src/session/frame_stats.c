@@ -177,6 +177,28 @@ void IHS_FrameStatsAccumulatorReset(IHS_FrameStatsAccumulator *accum) {
     memset(accum, 0, sizeof(*accum));
 }
 
+#define NET_FLOOR_WINDOW 1200   /* 20 s at 60 fps, short enough to follow clock drift */
+
+/* Event 12 carries the host clock and event 13 ours, so their difference is mostly the
+ * offset between two uptimes and the host took it for hours of network delay. Report
+ * the delay above the fastest recent frame, i.e. the queueing on the way. */
+static float network_delay_ms(IHS_FrameStatsAggregator *agg, uint32_t sent, uint32_t received) {
+    int32_t transit = (int32_t) (received - sent);
+    if (agg->netSamples == 0 && agg->netFloor[0] == 0 && agg->netFloor[1] == 0) {
+        agg->netFloor[0] = agg->netFloor[1] = transit;
+    } else if (agg->netSamples >= NET_FLOOR_WINDOW) {
+        agg->netFloor[0] = agg->netFloor[1];
+        agg->netFloor[1] = transit;
+        agg->netSamples = 0;
+    }
+    agg->netSamples++;
+    if ((int32_t) ((uint32_t) transit - (uint32_t) agg->netFloor[1]) < 0) agg->netFloor[1] = transit;
+    int32_t above = (int32_t) ((uint32_t) transit - (uint32_t) agg->netFloor[1]);
+    int32_t abovePrevious = (int32_t) ((uint32_t) transit - (uint32_t) agg->netFloor[0]);
+    if (abovePrevious > above) above = abovePrevious;
+    return (float) (above * 1000.0 / 65536.0);
+}
+
 /* Fold one completed slot into the accumulator. Slot lock held by caller. */
 static void fold_slot(IHS_FrameStatsAggregator *agg, IHS_FrameStatsSlot *slot) {
     IHS_FrameStatsAccumulator *accum = &agg->accumulator;
@@ -193,7 +215,7 @@ static void fold_slot(IHS_FrameStatsAggregator *agg, IHS_FrameStatsSlot *slot) {
     /* Network duration (stat 6): event 12 → 13. */
     if (has_event(slot, EV_FRAME_SEND) && has_event(slot, EV_FRAME_RECV)) {
         accum_add(accum, 6,
-                  ticks_to_ms(slot->events[EV_FRAME_SEND], slot->events[EV_FRAME_RECV]));
+                  network_delay_ms(agg, slot->events[EV_FRAME_SEND], slot->events[EV_FRAME_RECV]));
     }
     /* Decode duration (stat 7): event 14 → 15. */
     if (has_event(slot, EV_DECODE_BEGIN) && has_event(slot, EV_DECODE_END)) {

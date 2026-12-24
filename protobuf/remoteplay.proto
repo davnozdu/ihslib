@@ -385,6 +385,8 @@ message CStreamingClientCaps {
 	optional int32 form_factor = 11;
 	optional bool has_on_screen_keyboard = 12;
 	repeated .EStreamColorspace supported_colorspaces = 13;
+	repeated .EStreamAudioCodec supported_audio_codecs = 14;
+	repeated .EStreamVideoCodec supported_video_codecs = 15;
 }
 
 message CStreamingClientConfig {

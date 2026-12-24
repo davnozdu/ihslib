@@ -87,6 +87,8 @@ typedef struct IHS_FrameStatsAggregator {
     uint16_t lastSentFrameId;
     uint16_t lastDisplayedFrameId;
     uint32_t lastFrameTimestamp;    /* event 18 of the previous *completed* frame */
+    int32_t netFloor[2];            /* lowest receive - send, previous and current window */
+    uint32_t netSamples;            /* frames seen in the current window */
     bool fullReporting;             /* mirrors CStreamClient::sendFullFrameStats */
 } IHS_FrameStatsAggregator;
 

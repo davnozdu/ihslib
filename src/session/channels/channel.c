@@ -119,9 +119,8 @@ void IHS_SessionChannelRemove(IHS_Session *session, IHS_SessionChannelId channel
     if (remaining > 0) {
         memmove(&session->channels[channelIndex], &session->channels[channelIndex + 1],
                 remaining * sizeof(IHS_SessionChannel *));
-    } else {
-        session->numChannels--;
     }
+    session->numChannels--;
 }
 
 void IHS_SessionChannelReceivedPacket(IHS_SessionChannel *channel, IHS_SessionPacket *packet) {

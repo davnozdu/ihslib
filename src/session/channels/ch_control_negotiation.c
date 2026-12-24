@@ -85,6 +85,7 @@ static void OnNegotiationInit(IHS_SessionChannel *channel, const CNegotiationIni
         session->callbacks.session->configuring(session, &ihsConf, session->callbackContexts.session);
     }
 
+    int32_t maxBitrate = ihsConf.maxBitrateKbps ? (int32_t) ihsConf.maxBitrateKbps : 30000;
     EStreamAudioCodec audioCodec = k_EStreamAudioCodecNone;
     EStreamVideoCodec videoCodec = k_EStreamVideoCodecNone;
     if (ihsConf.enableAudio) {
@@ -94,6 +95,11 @@ static void OnNegotiationInit(IHS_SessionChannel *channel, const CNegotiationIni
                 audioCodec = codec;
             }
         }
+    }
+    for (int i = 0; i < message->n_supported_video_codecs; i++) {
+        /* 4 = H.264, 5 = HEVC (EStreamVideoCodec) */
+        IHS_SessionLog(session, IHS_LogLevelInfo, "Control", "Host offers video codec %d",
+                       (int) message->supported_video_codecs[i]);
     }
     if (ihsConf.enableHevc) {
         for (int i = 0; i < message->n_supported_video_codecs; i++) {
@@ -157,7 +163,7 @@ static void OnNegotiationInit(IHS_SessionChannel *channel, const CNegotiationIni
     PROTOBUF_C_SET_VALUE(clientConfig, maximum_framerate_numerator, 60);
     PROTOBUF_C_SET_VALUE(clientConfig, maximum_framerate_denominator, 1);
     PROTOBUF_C_SET_VALUE(clientConfig, quality, k_EStreamQualityBalanced);
-    PROTOBUF_C_SET_VALUE(clientConfig, maximum_bitrate_kbps, 30000);
+    PROTOBUF_C_SET_VALUE(clientConfig, maximum_bitrate_kbps, maxBitrate);
     if (ihsConf.enableHevc) {
         PROTOBUF_C_SET_VALUE(clientConfig, enable_video_hevc, true);
     }
@@ -165,6 +171,7 @@ static void OnNegotiationInit(IHS_SessionChannel *channel, const CNegotiationIni
     clientConfig.controller_overlay_hotkey = "auto";
 
     CStreamingClientCaps clientCaps = CSTREAMING_CLIENT_CAPS__INIT;
+    EStreamVideoCodec videoCodecs[] = {k_EStreamVideoCodecHEVC, k_EStreamVideoCodecH264};
 
     clientCaps.system_info = "\"SystemInfo\"\n{\n\t\"OSType\"\t\t\"-197\"\n\t\"CPUID\"\t\t\"ARM\"\n"
                              "\t\"CPUGhz\"\t\t\"0.000000\"\n\t\"PhysicalCPUCount\"\t\"1\"\n"
@@ -174,10 +181,16 @@ static void OnNegotiationInit(IHS_SessionChannel *channel, const CNegotiationIni
                              "\t\"VideoDisplayX\"\t\"1920\"\n\t\"VideoDisplayY\"\t\"1080\"\n"
                              "\t\"VideoDisplayNameID\"\t\"JN-MD133BFHDR\"\n}\n";
     PROTOBUF_C_SET_VALUE(clientCaps, system_can_suspend, true);
-    PROTOBUF_C_SET_VALUE(clientCaps, maximum_decode_bitrate_kbps, 30000);
-    PROTOBUF_C_SET_VALUE(clientCaps, maximum_burst_bitrate_kbps, 90000);
+    PROTOBUF_C_SET_VALUE(clientCaps, maximum_decode_bitrate_kbps, maxBitrate);
+    PROTOBUF_C_SET_VALUE(clientCaps, maximum_burst_bitrate_kbps,
+                         ihsConf.maxBurstKbps ? (int32_t) ihsConf.maxBurstKbps : 90000);
     if (ihsConf.enableHevc) {
         PROTOBUF_C_SET_VALUE(clientCaps, supports_video_hevc, true);
+        /* Current hosts ignore supports_video_hevc and always offer H.264 alone in
+         * CNegotiationInitMsg; they pick from this list and report the result in
+         * CStartVideoDataMsg.codec. */
+        clientCaps.n_supported_video_codecs = sizeof(videoCodecs) / sizeof(videoCodecs[0]);
+        clientCaps.supported_video_codecs = videoCodecs;
     }
     PROTOBUF_C_SET_VALUE(clientCaps, form_factor, k_EStreamDeviceFormFactorTV);
 

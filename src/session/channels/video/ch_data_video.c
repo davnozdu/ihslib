@@ -92,6 +92,43 @@ static void AppendToFrameBuffer(IHS_SessionChannelVideo *channel, const IHS_Buff
  * Hand one assembled frame to the application's decoder.
  * @return What the decoder made of it, for the caller to act on
  */
+/* Latency probe, logged every 10 s:
+ *  - host: frame timestamp -> send of its first packet, both on the host clock,
+ *    i.e. capture + convert + encode + packetise on the host;
+ *  - net: (local receive - host send) above its own minimum, i.e. the queueing
+ *    on top of the fastest path (the clocks differ, so only the spread counts). */
+#define PROBE_N 600
+static uint32_t probeHost[PROBE_N], probeNet[PROBE_N];
+static int probeCount;
+static uint32_t probeNetFloor = UINT32_MAX;
+
+static int CompareU32(const void *a, const void *b) {
+    uint32_t x = *(const uint32_t *) a, y = *(const uint32_t *) b;
+    return x < y ? -1 : x > y;
+}
+
+static void LatencyProbe(IHS_SessionChannel *channel, const IHS_SessionDataFrameHeader *header) {
+    uint32_t send = ((IHS_SessionChannelData *) channel)->frameSendTimestamp;
+    uint32_t host = send - header->timestamp;
+    uint32_t net = IHS_SessionPacketTimestamp() - send;
+    if (host > 65536 || probeCount >= PROBE_N) return; /* > 1 s: not the same clock */
+    probeHost[probeCount] = host;
+    probeNet[probeCount] = net;
+    if (net < probeNetFloor) probeNetFloor = net;
+    if (++probeCount < PROBE_N) return;
+    for (int i = 0; i < PROBE_N; i++) probeNet[i] -= probeNetFloor;
+    qsort(probeHost, PROBE_N, sizeof probeHost[0], CompareU32);
+    qsort(probeNet, PROBE_N, sizeof probeNet[0], CompareU32);
+#define MS(t) ((t) * 1000.0 / 65536.0)
+    IHS_SessionLog(channel->session, IHS_LogLevelWarn, "Latency",
+                   "host capture->send median %.1f p95 %.1f ms | net above floor median %.1f p95 %.1f ms",
+                   MS(probeHost[PROBE_N / 2]), MS(probeHost[PROBE_N * 95 / 100]),
+                   MS(probeNet[PROBE_N / 2]), MS(probeNet[PROBE_N * 95 / 100]));
+#undef MS
+    probeCount = 0;
+    probeNetFloor = UINT32_MAX;
+}
+
 static IHS_StreamVideoSubmitResult SubmitFrame(IHS_SessionChannel *channel, IHS_Buffer *data,
                                                IHS_StreamVideoFrameFlag flags);
 
@@ -220,6 +257,8 @@ static void DataReceived(IHS_SessionChannel *channel, const IHS_SessionDataFrame
                                      0 /* inputMark — not yet on the wire here */);
     }
 
+    LatencyProbe(channel, header);
+
     IHS_MutexLock(videoCh->stateMutex);
 
     if (vhead.flags & VideoFrameFlagKeyFrame) {
@@ -276,7 +315,16 @@ static void DataReceived(IHS_SessionChannel *channel, const IHS_SessionDataFrame
     }
 
     if (AssembleFrame(channel)) {
+        /* Report the hand-over to the decoder so the frame completes in the stats
+         * aggregator: without a Complete the 1 Hz CFrameStatsListMsg is never sent
+         * and the host's SessionStats (capture, encode, network) stay at 0. */
+        uint16_t submittedId = videoCh->states.lastFrameId;
+        IHS_SessionReportVideoFrameStage(channel->session, submittedId, IHS_VideoFrameStageDecodeBegin, 0);
         IHS_StreamVideoSubmitResult result = SubmitFrame(channel, &videoCh->frame.buffer, videoCh->frame.flags);
+        IHS_SessionReportVideoFrameStage(channel->session, submittedId, IHS_VideoFrameStageDecodeEnd, 0);
+        IHS_SessionReportVideoFrameComplete(channel->session, submittedId,
+                                            result == IHS_StreamVideoSubmitOK ? IHS_VideoFrameResultDisplayed
+                                                                              : IHS_VideoFrameResultDroppedDecodeCorrupt);
         IHS_BufferClear(&videoCh->frame.buffer, false);
         videoCh->frame.flags = 0;
         videoCh->states.frameFinished = false;
