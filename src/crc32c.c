@@ -16,6 +16,7 @@
 */
 
 #include "crc32c.h"
+#include "hw_aes.h"
 
 /*****************************************************************/
 /*                                                               */
@@ -106,6 +107,9 @@ static uint32_t crctable[256] = {
 
 uint32_t IHS_CRC32C(const uint8_t *buf, size_t len)
 {
+#ifdef XREAL_HW_AES
+    if (hw_has(HW_CAP_CRC32)) return hw_crc32c(buf, len);
+#endif
     uint32_t crc = 0xffffffff;
     while (len-- > 0) {
         crc = (crc>>8) ^ crctable[(crc ^ (*buf++)) & 0xFF];

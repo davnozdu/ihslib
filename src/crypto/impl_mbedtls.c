@@ -25,6 +25,7 @@
 
 #include "crypto.h"
 #include "endianness.h"
+#include "hw_aes.h"
 
 #include <string.h>
 #include <stdlib.h>
@@ -186,8 +187,12 @@ static int CryptoAES_CBC_PKCS7Pad(const uint8_t *in, size_t inLen, const uint8_t
             ret = -1;
             goto cleanup;
         }
-        mbedtls_aes_setkey_dec(&aes, key, keyLen * 8);
-        for (size_t i = 0; i < inLen; i += IHS_CRYPTO_AES_BLOCK_SIZE) {
+        size_t done = 0;
+#ifdef XREAL_HW_AES
+        if (hw_aes_cbc_decrypt(key, keyLen, iv, in, out, inLen) == 0) done = inLen;
+#endif
+        if (!done) mbedtls_aes_setkey_dec(&aes, key, keyLen * 8);
+        for (size_t i = done; i < inLen; i += IHS_CRYPTO_AES_BLOCK_SIZE) {
             memcpy(block, in + i, IHS_CRYPTO_AES_BLOCK_SIZE);
             ret = mbedtls_aes_crypt_cbc(&aes, MBEDTLS_AES_DECRYPT, IHS_CRYPTO_AES_BLOCK_SIZE, blockIv, block, &out[i]);
             if (ret != 0) {

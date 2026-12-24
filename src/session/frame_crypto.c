@@ -29,6 +29,7 @@
 #include "frame.h"
 #include "endianness.h"
 #include "crypto.h"
+#include "md5_fast.h"
 
 #include "session_pri.h"
 
@@ -79,8 +80,9 @@ IHS_SessionFrameDecryptResult IHS_SessionFrameDecrypt(IHS_Session *session, cons
 
     const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_MD5);
     uint8_t hash[16];
-    int hmacRet;
-    if ((hmacRet = mbedtls_md_hmac(md, key, keyLen, IHS_BufferPointerAt(out, 0), out->size, hash)) != 0) {
+    int hmacRet = hmac_md5_fast(key, keyLen, IHS_BufferPointerAt(out, 0), out->size, hash);
+    if (hmacRet != 0 &&
+        (hmacRet = mbedtls_md_hmac(md, key, keyLen, IHS_BufferPointerAt(out, 0), out->size, hash)) != 0) {
         result = IHS_SessionFrameDecryptFailed;
         IHS_SessionLog(session, IHS_LogLevelWarn, "Crypto", "HMAC failed: %x\n", -hmacRet);
         goto exit;
